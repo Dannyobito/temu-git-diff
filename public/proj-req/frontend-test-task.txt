@@ -1,0 +1,32 @@
+Frontend Test Task
+1. Problem Statement
+You are provided with two text files:
+version1.txt – the original version
+version2.txt – the edited version
+Your task is to build a Next.js application that displays the differences between 
+these two files in a clear, user-friendly way. The application should support two 
+viewing modes - order indicates priority - so start with them one by one:
+Side-by-side mode – the original file is shown on the left and the edited file on 
+the right, with corresponding lines aligned and highlighted to show 
+differences.
+Inline mode – differences are shown within a single text flow, with insertions, 
+deletions, and modifications highlighted.
+Word-level diffing  Instead of only showing line-level changes, highlight 
+individual word changes within lines
+2. Requirements
+Implement the solution in Next.js App Router) using React.Provide a toggle that allows switching between inline view and side-by-side 
+view.Highlight different categories of differences with distinct styles 
+3. Additional Complexity (if time permits)
+If you complete the main task, you may implement one or more of the following 
+enhancements:  Collapsible unchanged sections  For very large files, allow collapsing blocks 
+of unchanged lines so that the user can quickly navigate to the areas where 
+changes exist.Frontend Test Task1
+  File upload support  Allow users to upload their own two files to run a 
+comparison dynamically, rather than relying only on the provided test files.  Search and navigation  Add a search bar to find specific text and highlight 
+occurrences across both files.  Export to report  Provide an option to export the diff results as HTML or PDF.
+4. To be submitted:
+  A zip folder with working Next.js code that can be run locally  This task has been designed to test how you approach a problem. We do not 
+expect you to finish everything within the required time limit. Please note 
+that if you arenʼt able to finish the task within the permitted time, just submit 
+whatever has been accomplished. 
+version1.rtfversion2.rtfFrontend Test Task2
