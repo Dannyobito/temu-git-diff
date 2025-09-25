@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useMemo } from "react";
 import AutoSizer from "react-virtualized-auto-sizer";
 import {
   List,
@@ -102,6 +102,31 @@ function flattenChunksToRows(chunks: PartialChunk[]) {
   return rows;
 }
 
+/* Convert modified rows to separate removed/added rows for inline view */
+function convertRowsForInlineView(rows: any[]) {
+  const newRows: any[] = [];
+  for (const row of rows) {
+    if (row.kind === "modified" && row.leftText && row.rightText) {
+      // Split modified row into separate removed and added rows
+      newRows.push({
+        ...row,
+        text: row.leftText,
+        kind: "removed",
+        rightLineNumber: undefined,
+      });
+      newRows.push({
+        ...row,
+        text: row.rightText,
+        kind: "added",
+        leftLineNumber: undefined,
+      });
+    } else {
+      newRows.push(row);
+    }
+  }
+  return newRows;
+}
+
 /* toolbar styles (simple) */
 const toolbarStyle: React.CSSProperties = {
   display: "flex",
@@ -143,6 +168,14 @@ export default function DiffAppClient() {
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(
     new Set()
   );
+
+  // Compute rows based on view mode
+  const displayRows = useMemo(() => {
+    if (viewMode === "inline") {
+      return convertRowsForInlineView(rows);
+    }
+    return rows;
+  }, [rows, viewMode]);
   const listRef = useRef<List | null>(null);
   const workerRef = useRef<Worker | null>(null);
 
@@ -496,68 +529,89 @@ export default function DiffAppClient() {
 
   // Helper function for inline word-level diff rendering
   const renderInlineWordDiff = (text: string, kind: string, row?: any) => {
-    // For modified lines in inline view, show both added and removed words
-    if (kind.includes("modified") && finalModel && row) {
-      const chunk = finalModel.chunks[row.chunkIndex];
-      if (chunk?.type === "modified" && row.pairIndex !== undefined) {
-        const pair = chunk.pairs[row.pairIndex];
-        if (pair) {
-          const leftText = pair.leftText;
-          const rightText = pair.rightText;
+    // For removed/added lines that come from modified chunks, show word-level diff
+    if (
+      (kind === "removed" || kind === "added") &&
+      row &&
+      row.leftText &&
+      row.rightText
+    ) {
+      const leftText = row.leftText;
+      const rightText = row.rightText;
 
-          // Perform word-level diff between left and right
-          const wordDiff = diffWords(leftText, rightText);
+      // Perform word-level diff between left and right
+      const wordDiff = diffWords(leftText, rightText);
 
-          // In inline view, show all changes in one line
-          return wordDiff.map((change: Change, i: number) => {
-            let style: React.CSSProperties = {};
+      // For removed lines, show only unchanged and removed words
+      // For added lines, show only unchanged and added words
+      const isRemovedLine = kind === "removed";
 
-            if (change.added) {
-              style = {
-                backgroundColor: "#d4edda",
-                color: "#155724",
-                fontWeight: "bold",
-                padding: "2px 4px",
-                borderRadius: "3px",
-                margin: "0 1px",
-              };
-            } else if (change.removed) {
-              style = {
-                backgroundColor: "#f8d7da",
-                color: "#721c24",
-                textDecoration: "line-through",
-                fontWeight: "bold",
-                padding: "2px 4px",
-                borderRadius: "3px",
-                margin: "0 1px",
-              };
-            } else {
-              // Unchanged words
-              style = {
-                color: "#495057",
-              };
-            }
+      return wordDiff.map((change: Change, i: number) => {
+        let style: React.CSSProperties = {};
+        let shouldShow = true;
 
-            // Apply search highlighting if needed
-            if (
-              search &&
-              change.value.toLowerCase().includes(search.toLowerCase())
-            ) {
-              style = {
-                ...style,
-                backgroundColor: "#ffeb3b",
-                fontWeight: "bold",
-              };
-            }
-
-            return (
-              <span key={i} style={style}>
-                {change.value}
-              </span>
-            );
-          });
+        if (isRemovedLine) {
+          // REMOVED LINE: Show unchanged + removed words only
+          if (change.removed) {
+            style = {
+              backgroundColor: "#f8d7da",
+              color: "#721c24",
+              textDecoration: "line-through",
+              fontWeight: "bold",
+              padding: "2px 4px",
+              borderRadius: "3px",
+              margin: "0 1px",
+            };
+          } else if (!change.added && !change.removed) {
+            // Unchanged words
+            style = {
+              color: "#495057",
+            };
+          } else {
+            // Don't show added words on removed line
+            shouldShow = false;
+          }
+        } else {
+          // ADDED LINE: Show unchanged + added words only
+          if (change.added) {
+            style = {
+              backgroundColor: "#d4edda",
+              color: "#155724",
+              fontWeight: "bold",
+              padding: "2px 4px",
+              borderRadius: "3px",
+              margin: "0 1px",
+            };
+          } else if (!change.added && !change.removed) {
+            // Unchanged words
+            style = {
+              color: "#495057",
+            };
+          } else {
+            // Don't show removed words on added line
+            shouldShow = false;
+          }
         }
-      }
+
+        // Apply search highlighting if needed
+        if (
+          shouldShow &&
+          search &&
+          change.value.toLowerCase().includes(search.toLowerCase())
+        ) {
+          style = {
+            ...style,
+            backgroundColor: "#ffeb3b",
+            fontWeight: "bold",
+          };
+        }
+
+        return shouldShow ? (
+          <span key={i} style={style}>
+            {change.value}
+          </span>
+        ) : null;
+      });
     }
 
     // Fallback to regular renderWordDiff for non-modified lines
@@ -571,7 +625,7 @@ export default function DiffAppClient() {
     style,
     parent,
   }) => {
-    const r = rows[index];
+    const r = displayRows[index];
     const text: string = r?.text ?? "";
     const kind: string = r?.kind ?? "context";
     const leftNum = r?.leftLineNumber ?? "";
@@ -660,7 +714,7 @@ export default function DiffAppClient() {
     style,
     parent,
   }) => {
-    const r = rows[index];
+    const r = displayRows[index];
     const text: string = r?.text ?? "";
     const kind: string = r?.kind ?? "context";
     const leftNum = r?.leftLineNumber ?? "";
@@ -1087,7 +1141,7 @@ export default function DiffAppClient() {
               height={height}
               deferredMeasurementCache={cacheRef.current}
               rowHeight={cacheRef.current.rowHeight}
-              rowCount={rows.length}
+              rowCount={displayRows.length}
               rowRenderer={
                 viewMode === "side-by-side"
                   ? sideBySideRowRenderer
