@@ -82,22 +82,13 @@ function flattenChunksToRows(chunks: PartialChunk[]) {
           leftLineNumber: l.lineNumber,
         });
     } else if (chunk.type === "modified" && chunk.pairs) {
-      // we push left then right lines sequentially so they appear together
+      // Create single rows for modified lines that will handle both sides
       for (let i = 0; i < chunk.pairs.length; i++) {
         const p = chunk.pairs[i];
         rows.push({
-          text: p.leftText,
-          kind: "modified-left",
+          text: p.rightText, // Use right text as base for inline view
+          kind: "modified",
           leftLineNumber: p.leftLineNumber,
-          // Add extra data for word-level diffing
-          leftText: p.leftText,
-          rightText: p.rightText,
-          chunkIndex: chunks.indexOf(chunk),
-          pairIndex: i,
-        });
-        rows.push({
-          text: p.rightText,
-          kind: "modified-right",
           rightLineNumber: p.rightLineNumber,
           // Add extra data for word-level diffing
           leftText: p.leftText,
@@ -319,93 +310,119 @@ export default function DiffAppClient() {
   };
 
   // Helper function for true word-level diff rendering
-  const renderWordDiff = (text: string, kind: string, row?: any) => {
-    // For any line that has changes, perform word-level diff
-    if (kind.includes("modified") && finalModel && row) {
-      const chunk = finalModel.chunks[row.chunkIndex];
-      if (chunk?.type === "modified" && row.pairIndex !== undefined) {
-        const pair = chunk.pairs[row.pairIndex];
-        if (pair) {
-          const leftText = pair.leftText;
-          const rightText = pair.rightText;
+  const renderWordDiff = (
+    text: string,
+    kind: string,
+    row?: any,
+    isLeftSide?: boolean
+  ) => {
+    // For modified lines, perform word-level diff using the leftText and rightText from the row
+    if (kind === "modified" && row && row.leftText && row.rightText) {
+      const leftText = row.leftText;
+      const rightText = row.rightText;
 
-          // Perform word-level diff between left and right
-          const wordDiff = diffWords(leftText, rightText);
+      // Perform word-level diff between left and right
+      const wordDiff = diffWords(leftText, rightText);
 
-          // Determine if this is the left or right side
-          const isLeft = kind.includes("modified-left");
+      // For side-by-side view, show the appropriate content for each side
+      return wordDiff.map((change: Change, i: number) => {
+        let style: React.CSSProperties = {};
+        let shouldShow = true;
 
-          // For side-by-side view, show only relevant words on each side
-          return wordDiff.map((change: Change, i: number) => {
-            let style: React.CSSProperties = {};
-            let shouldShow = true;
-
-            if (isLeft) {
-              // LEFT SIDE: Show original content (unchanged + removed words)
-              if (change.removed) {
-                // Highlight removed words in red with strikethrough
-                style = {
-                  backgroundColor: "#f8d7da",
-                  color: "#721c24",
-                  textDecoration: "line-through",
-                  fontWeight: "bold",
-                  padding: "2px 4px",
-                  borderRadius: "3px",
-                  margin: "0 1px",
-                };
-              } else if (!change.added && !change.removed) {
-                // Show unchanged words normally
-                style = {
-                  color: "#495057",
-                };
-              } else {
-                // Don't show added words on left side
-                shouldShow = false;
-              }
-            } else {
-              // RIGHT SIDE: Show modified content (unchanged + added words)
-              if (change.added) {
-                // Highlight added words in green
-                style = {
-                  backgroundColor: "#d4edda",
-                  color: "#155724",
-                  fontWeight: "bold",
-                  padding: "2px 4px",
-                  borderRadius: "3px",
-                  margin: "0 1px",
-                };
-              } else if (!change.added && !change.removed) {
-                // Show unchanged words normally
-                style = {
-                  color: "#495057",
-                };
-              } else {
-                // Don't show removed words on right side
-                shouldShow = false;
-              }
-            }
-
-            // Apply search highlighting if needed
-            if (
-              shouldShow &&
-              search &&
-              change.value.toLowerCase().includes(search.toLowerCase())
-            ) {
+        if (isLeftSide !== undefined) {
+          // SIDE-BY-SIDE VIEW
+          if (isLeftSide) {
+            // LEFT SIDE: Show original content (unchanged + removed words)
+            if (change.removed) {
+              // Highlight removed words in red with strikethrough
               style = {
-                ...style,
-                backgroundColor: "#ffeb3b",
+                backgroundColor: "#f8d7da",
+                color: "#721c24",
+                textDecoration: "line-through",
                 fontWeight: "bold",
+                padding: "2px 4px",
+                borderRadius: "3px",
+                margin: "0 1px",
               };
+            } else if (!change.added && !change.removed) {
+              // Show unchanged words normally
+              style = {
+                color: "#495057",
+              };
+            } else {
+              // Don't show added words on left side
+              shouldShow = false;
             }
-
-            return shouldShow ? (
-              <span key={i} style={style}>
-                {change.value}
-              </span>
-            ) : null;
-          });
+          } else {
+            // RIGHT SIDE: Show modified content (unchanged + added words)
+            if (change.added) {
+              // Highlight added words in green
+              style = {
+                backgroundColor: "#d4edda",
+                color: "#155724",
+                fontWeight: "bold",
+                padding: "2px 4px",
+                borderRadius: "3px",
+                margin: "0 1px",
+              };
+            } else if (!change.added && !change.removed) {
+              // Show unchanged words normally
+              style = {
+                color: "#495057",
+              };
+            } else {
+              // Don't show removed words on right side
+              shouldShow = false;
+            }
+          }
+        } else {
+          // INLINE VIEW: Show all changes in one line
+          if (change.added) {
+            style = {
+              backgroundColor: "#d4edda",
+              color: "#155724",
+              fontWeight: "bold",
+              padding: "2px 4px",
+              borderRadius: "3px",
+              margin: "0 1px",
+            };
+          } else if (change.removed) {
+            style = {
+              backgroundColor: "#f8d7da",
+              color: "#721c24",
+              textDecoration: "line-through",
+              fontWeight: "bold",
+              padding: "2px 4px",
+              borderRadius: "3px",
+              margin: "0 1px",
+            };
+          } else {
+            // Unchanged words
+            style = {
+              color: "#495057",
+            };
+          }
         }
-      }
+
+        // Apply search highlighting if needed
+        if (
+          shouldShow &&
+          search &&
+          change.value.toLowerCase().includes(search.toLowerCase())
+        ) {
+          style = {
+            ...style,
+            backgroundColor: "#ffeb3b",
+            fontWeight: "bold",
+          };
+        }
+
+        return shouldShow ? (
+          <span key={i} style={style}>
+            {change.value}
+          </span>
+        ) : null;
+      });
     }
 
     // For simple added/removed lines, apply basic coloring
@@ -650,8 +667,18 @@ export default function DiffAppClient() {
     const rightNum = r?.rightLineNumber ?? "";
 
     // For side-by-side, we need to show both left and right content
-    const leftText = kind.includes("added") ? "" : text;
-    const rightText = kind.includes("removed") ? "" : text;
+    let leftText: string;
+    let rightText: string;
+
+    if (kind === "modified" && r.leftText && r.rightText) {
+      // For modified lines, use the actual left and right text
+      leftText = r.leftText;
+      rightText = r.rightText;
+    } else {
+      // For other kinds, use the old logic
+      leftText = kind.includes("added") ? "" : text;
+      rightText = kind.includes("removed") ? "" : text;
+    }
 
     // Enhanced background colors for better visual distinction
     const leftBg = kind.includes("removed")
@@ -709,7 +736,7 @@ export default function DiffAppClient() {
                   : "none",
               }}
             >
-              {renderWordDiff(leftText, kind, r)}
+              {renderWordDiff(leftText, kind, r, true)}
             </div>
           </div>
 
@@ -728,7 +755,7 @@ export default function DiffAppClient() {
               {rightNum}
             </div>
             <div style={{ flex: 1, padding: "6px 8px" }}>
-              {renderWordDiff(rightText, kind, r)}
+              {renderWordDiff(rightText, kind, r, false)}
             </div>
           </div>
         </div>
