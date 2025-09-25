@@ -34,15 +34,40 @@ function escapeRegExp(s: string) {
 
 // Simple RTF parser to extract plain text
 function parseRTF(rtfContent: string): string {
-  // Remove RTF control words and braces, keep the text content
+  // First, handle RTF line breaks and paragraphs
   let text = rtfContent
-    .replace(/\\[a-zA-Z]+\d*\s?/g, "") // Remove control words
+    // Convert RTF line breaks to actual line breaks
+    .replace(/\\par\b/g, "\n") // \par = paragraph break
+    .replace(/\\line\b/g, "\n") // \line = line break
+    .replace(/\\tab\b/g, "\t") // \tab = tab character
+    // Remove RTF control words but preserve structure
+    .replace(/\\[a-zA-Z]+\d*\s?/g, "") // Remove control words like \rtf1, \ansi, etc.
+    .replace(/\\[^a-zA-Z\n]/g, "") // Remove control symbols but keep line breaks
     .replace(/[{}]/g, "") // Remove braces
     .replace(/\\\\/g, "\\") // Handle escaped backslashes
     .replace(/\\'/g, "'") // Handle escaped quotes
+    .replace(/\\$/gm, "") // Remove trailing backslashes at end of lines
+    // Clean up excessive whitespace but preserve line structure
+    .replace(/[ \t]+/g, " ") // Normalize spaces and tabs to single space
+    .replace(/\n\s*\n/g, "\n") // Remove empty lines
     .trim();
 
   return text;
+}
+
+// Enhanced word diffing that better handles whitespace
+function enhancedDiffWords(left: string, right: string): Change[] {
+  // Use diffWords with ignoreWhitespace option for better word boundary detection
+  const options = {
+    ignoreWhitespace: false, // We want to preserve whitespace structure
+    ignoreCase: false,
+  };
+
+  // First, let's clean up any remaining RTF artifacts
+  const cleanLeft = left.replace(/\\+$/, "").trim();
+  const cleanRight = right.replace(/\\+$/, "").trim();
+
+  return diffWords(cleanLeft, cleanRight, options);
 }
 
 /* Simple flatten function for partial chunks (keeps minimal shape so we can render rows) */
@@ -355,7 +380,7 @@ export default function DiffAppClient() {
       const rightText = row.rightText;
 
       // Perform word-level diff between left and right
-      const wordDiff = diffWords(leftText, rightText);
+      const wordDiff = enhancedDiffWords(leftText, rightText);
 
       // For side-by-side view, show the appropriate content for each side
       return wordDiff.map((change: Change, i: number) => {
@@ -371,7 +396,7 @@ export default function DiffAppClient() {
               style = {
                 backgroundColor: "#f8d7da",
                 color: "#721c24",
-                textDecoration: "line-through",
+                // textDecoration: "line-through",
                 fontWeight: "bold",
                 padding: "2px 4px",
                 borderRadius: "3px",
@@ -423,7 +448,7 @@ export default function DiffAppClient() {
             style = {
               backgroundColor: "#f8d7da",
               color: "#721c24",
-              textDecoration: "line-through",
+              // textDecoration: "line-through",
               fontWeight: "bold",
               padding: "2px 4px",
               borderRadius: "3px",
@@ -479,7 +504,7 @@ export default function DiffAppClient() {
             style={{
               backgroundColor: "#f8d7da",
               color: "#721c24",
-              textDecoration: "line-through",
+              // textDecoration: "line-through",
               padding: "2px 4px",
               borderRadius: "3px",
             }}
@@ -505,7 +530,7 @@ export default function DiffAppClient() {
           baseStyle = {
             backgroundColor: "#f8d7da",
             color: "#721c24",
-            textDecoration: "line-through",
+            // textDecoration: "line-through",
           };
         }
 
@@ -540,7 +565,7 @@ export default function DiffAppClient() {
       const rightText = row.rightText;
 
       // Perform word-level diff between left and right
-      const wordDiff = diffWords(leftText, rightText);
+      const wordDiff = enhancedDiffWords(leftText, rightText);
 
       // For removed lines, show only unchanged and removed words
       // For added lines, show only unchanged and added words
@@ -556,7 +581,7 @@ export default function DiffAppClient() {
             style = {
               backgroundColor: "#f8d7da",
               color: "#721c24",
-              textDecoration: "line-through",
+              // textDecoration: "line-through",
               fontWeight: "bold",
               padding: "2px 4px",
               borderRadius: "3px",
@@ -645,7 +670,8 @@ export default function DiffAppClient() {
       ? "- "
       : "";
 
-    const textDecoration = kind.includes("removed") ? "line-through" : "none";
+    // const textDecoration = kind.includes("removed") ? "line-through" : "none";
+    const textDecoration = kind.includes("removed") ? "none" : "none";
 
     return (
       <CellMeasurer
