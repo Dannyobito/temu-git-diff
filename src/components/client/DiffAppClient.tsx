@@ -10,6 +10,7 @@ import {
 } from "react-virtualized";
 import { DiffModel } from "../../lib/diffEngine";
 import { exportToMarkdown, exportToPDF } from "../../utils/export";
+import { diffWords, Change } from "diff";
 
 type PartialChunk = {
   type: string;
@@ -51,6 +52,10 @@ function flattenChunksToRows(chunks: PartialChunk[]) {
     kind: string;
     leftLineNumber?: number | null;
     rightLineNumber?: number | null;
+    leftText?: string;
+    rightText?: string;
+    chunkIndex?: number;
+    pairIndex?: number;
   }[] = [];
   chunks.forEach((chunk: PartialChunk) => {
     if (chunk.type === "unchanged" && chunk.leftLines && chunk.rightLines) {
@@ -78,16 +83,27 @@ function flattenChunksToRows(chunks: PartialChunk[]) {
         });
     } else if (chunk.type === "modified" && chunk.pairs) {
       // we push left then right lines sequentially so they appear together
-      for (const p of chunk.pairs) {
+      for (let i = 0; i < chunk.pairs.length; i++) {
+        const p = chunk.pairs[i];
         rows.push({
           text: p.leftText,
           kind: "modified-left",
           leftLineNumber: p.leftLineNumber,
+          // Add extra data for word-level diffing
+          leftText: p.leftText,
+          rightText: p.rightText,
+          chunkIndex: chunks.indexOf(chunk),
+          pairIndex: i,
         });
         rows.push({
           text: p.rightText,
           kind: "modified-right",
           rightLineNumber: p.rightLineNumber,
+          // Add extra data for word-level diffing
+          leftText: p.leftText,
+          rightText: p.rightText,
+          chunkIndex: chunks.indexOf(chunk),
+          pairIndex: i,
         });
       }
     }
@@ -119,6 +135,10 @@ export default function DiffAppClient() {
       kind: string;
       leftLineNumber?: number | null;
       rightLineNumber?: number | null;
+      leftText?: string;
+      rightText?: string;
+      chunkIndex?: number;
+      pairIndex?: number;
     }[]
   >([]); // progressive flattened rows
   const [finalModel, setFinalModel] = useState<DiffModel | null>(null);
@@ -298,21 +318,233 @@ export default function DiffAppClient() {
     setCollapsedSections(newCollapsed);
   };
 
-  // Helper function for highlighting search terms
-  const highlight = (t: string) => {
-    if (!search) return t;
-    const parts = String(t).split(
-      new RegExp(`(${escapeRegExp(search)})`, "gi")
-    );
-    return parts.map((p, i) =>
-      p.toLowerCase() === search.toLowerCase() ? (
-        <mark key={i} style={{ backgroundColor: "#ffeb3b", padding: "2px" }}>
-          {p}
-        </mark>
-      ) : (
-        <span key={i}>{p}</span>
-      )
-    );
+  // Helper function for true word-level diff rendering
+  const renderWordDiff = (text: string, kind: string, row?: any) => {
+    // For any line that has changes, perform word-level diff
+    if (kind.includes("modified") && finalModel && row) {
+      const chunk = finalModel.chunks[row.chunkIndex];
+      if (chunk?.type === "modified" && row.pairIndex !== undefined) {
+        const pair = chunk.pairs[row.pairIndex];
+        if (pair) {
+          const leftText = pair.leftText;
+          const rightText = pair.rightText;
+
+          // Perform word-level diff between left and right
+          const wordDiff = diffWords(leftText, rightText);
+
+          // Determine if this is the left or right side
+          const isLeft = kind.includes("modified-left");
+
+          // For side-by-side view, show only relevant words on each side
+          return wordDiff.map((change: Change, i: number) => {
+            let style: React.CSSProperties = {};
+            let shouldShow = true;
+
+            if (isLeft) {
+              // LEFT SIDE: Show original content (unchanged + removed words)
+              if (change.removed) {
+                // Highlight removed words in red with strikethrough
+                style = {
+                  backgroundColor: "#f8d7da",
+                  color: "#721c24",
+                  textDecoration: "line-through",
+                  fontWeight: "bold",
+                  padding: "2px 4px",
+                  borderRadius: "3px",
+                  margin: "0 1px",
+                };
+              } else if (!change.added && !change.removed) {
+                // Show unchanged words normally
+                style = {
+                  color: "#495057",
+                };
+              } else {
+                // Don't show added words on left side
+                shouldShow = false;
+              }
+            } else {
+              // RIGHT SIDE: Show modified content (unchanged + added words)
+              if (change.added) {
+                // Highlight added words in green
+                style = {
+                  backgroundColor: "#d4edda",
+                  color: "#155724",
+                  fontWeight: "bold",
+                  padding: "2px 4px",
+                  borderRadius: "3px",
+                  margin: "0 1px",
+                };
+              } else if (!change.added && !change.removed) {
+                // Show unchanged words normally
+                style = {
+                  color: "#495057",
+                };
+              } else {
+                // Don't show removed words on right side
+                shouldShow = false;
+              }
+            }
+
+            // Apply search highlighting if needed
+            if (
+              shouldShow &&
+              search &&
+              change.value.toLowerCase().includes(search.toLowerCase())
+            ) {
+              style = {
+                ...style,
+                backgroundColor: "#ffeb3b",
+                fontWeight: "bold",
+              };
+            }
+
+            return shouldShow ? (
+              <span key={i} style={style}>
+                {change.value}
+              </span>
+            ) : null;
+          });
+        }
+      }
+    }
+
+    // For simple added/removed lines, apply basic coloring
+    if (!search) {
+      if (kind.includes("added")) {
+        return (
+          <span
+            style={{
+              backgroundColor: "#d4edda",
+              color: "#155724",
+              padding: "2px 4px",
+              borderRadius: "3px",
+            }}
+          >
+            {text}
+          </span>
+        );
+      } else if (kind.includes("removed")) {
+        return (
+          <span
+            style={{
+              backgroundColor: "#f8d7da",
+              color: "#721c24",
+              textDecoration: "line-through",
+              padding: "2px 4px",
+              borderRadius: "3px",
+            }}
+          >
+            {text}
+          </span>
+        );
+      } else {
+        return <span style={{ color: "#495057" }}>{text}</span>;
+      }
+    } else {
+      // Apply search highlighting
+      const parts = String(text).split(
+        new RegExp(`(${escapeRegExp(search)})`, "gi")
+      );
+      return parts.map((p, i) => {
+        const isMatch = p.toLowerCase() === search.toLowerCase();
+        let baseStyle: React.CSSProperties = { color: "#495057" };
+
+        if (kind.includes("added")) {
+          baseStyle = { backgroundColor: "#d4edda", color: "#155724" };
+        } else if (kind.includes("removed")) {
+          baseStyle = {
+            backgroundColor: "#f8d7da",
+            color: "#721c24",
+            textDecoration: "line-through",
+          };
+        }
+
+        if (isMatch) {
+          baseStyle = {
+            ...baseStyle,
+            backgroundColor: "#ffeb3b",
+            padding: "2px",
+            fontWeight: "bold",
+          };
+        }
+
+        return (
+          <span key={i} style={baseStyle}>
+            {p}
+          </span>
+        );
+      });
+    }
+  };
+
+  // Helper function for inline word-level diff rendering
+  const renderInlineWordDiff = (text: string, kind: string, row?: any) => {
+    // For modified lines in inline view, show both added and removed words
+    if (kind.includes("modified") && finalModel && row) {
+      const chunk = finalModel.chunks[row.chunkIndex];
+      if (chunk?.type === "modified" && row.pairIndex !== undefined) {
+        const pair = chunk.pairs[row.pairIndex];
+        if (pair) {
+          const leftText = pair.leftText;
+          const rightText = pair.rightText;
+
+          // Perform word-level diff between left and right
+          const wordDiff = diffWords(leftText, rightText);
+
+          // In inline view, show all changes in one line
+          return wordDiff.map((change: Change, i: number) => {
+            let style: React.CSSProperties = {};
+
+            if (change.added) {
+              style = {
+                backgroundColor: "#d4edda",
+                color: "#155724",
+                fontWeight: "bold",
+                padding: "2px 4px",
+                borderRadius: "3px",
+                margin: "0 1px",
+              };
+            } else if (change.removed) {
+              style = {
+                backgroundColor: "#f8d7da",
+                color: "#721c24",
+                textDecoration: "line-through",
+                fontWeight: "bold",
+                padding: "2px 4px",
+                borderRadius: "3px",
+                margin: "0 1px",
+              };
+            } else {
+              // Unchanged words
+              style = {
+                color: "#495057",
+              };
+            }
+
+            // Apply search highlighting if needed
+            if (
+              search &&
+              change.value.toLowerCase().includes(search.toLowerCase())
+            ) {
+              style = {
+                ...style,
+                backgroundColor: "#ffeb3b",
+                fontWeight: "bold",
+              };
+            }
+
+            return (
+              <span key={i} style={style}>
+                {change.value}
+              </span>
+            );
+          });
+        }
+      }
+    }
+
+    // Fallback to regular renderWordDiff for non-modified lines
+    return renderWordDiff(text, kind, row);
   };
 
   // Inline view row renderer
@@ -397,7 +629,7 @@ export default function DiffAppClient() {
             >
               {prefix}
             </span>
-            {highlight(text)}
+            {renderInlineWordDiff(text, kind, r)}
           </div>
         </div>
       </CellMeasurer>
@@ -417,26 +649,24 @@ export default function DiffAppClient() {
     const leftNum = r?.leftLineNumber ?? "";
     const rightNum = r?.rightLineNumber ?? "";
 
-    const bg = kind.includes("added")
-      ? "#e6ffed"
-      : kind.includes("removed")
-      ? "#ffecec"
-      : kind.includes("modified")
-      ? "#fff7e6"
-      : "transparent";
-
     // For side-by-side, we need to show both left and right content
     const leftText = kind.includes("added") ? "" : text;
     const rightText = kind.includes("removed") ? "" : text;
+
+    // Enhanced background colors for better visual distinction
     const leftBg = kind.includes("removed")
-      ? "#ffecec"
+      ? "#ffeaea" // Light red for removed
       : kind.includes("modified")
-      ? "#fff7e6"
+      ? "#fff8e1" // Light yellow for modified
+      : kind.includes("context")
+      ? "#f8f9fa" // Very light gray for context
       : "transparent";
     const rightBg = kind.includes("added")
-      ? "#e6ffed"
+      ? "#eafaf1" // Light green for added
       : kind.includes("modified")
-      ? "#fff7e6"
+      ? "#fff8e1" // Light yellow for modified
+      : kind.includes("context")
+      ? "#f8f9fa" // Very light gray for context
       : "transparent";
 
     return (
@@ -479,7 +709,7 @@ export default function DiffAppClient() {
                   : "none",
               }}
             >
-              {highlight(leftText)}
+              {renderWordDiff(leftText, kind, r)}
             </div>
           </div>
 
@@ -498,7 +728,7 @@ export default function DiffAppClient() {
               {rightNum}
             </div>
             <div style={{ flex: 1, padding: "6px 8px" }}>
-              {highlight(rightText)}
+              {renderWordDiff(rightText, kind, r)}
             </div>
           </div>
         </div>
@@ -599,6 +829,15 @@ export default function DiffAppClient() {
             setRightText("");
             setRows([]);
             setFinalModel(null);
+            setProgress(null);
+            setError("");
+            setSearch("");
+            setCurrentSearchIndex(null);
+            // Clear file inputs
+            const fileInputs = document.querySelectorAll(
+              'input[type="file"]'
+            ) as NodeListOf<HTMLInputElement>;
+            fileInputs.forEach((input) => (input.value = ""));
           }}
           style={{ marginLeft: "auto" }}
         >
@@ -725,6 +964,63 @@ export default function DiffAppClient() {
       </div>
 
       {error && <div style={{ color: "red", marginBottom: 12 }}>{error}</div>}
+
+      {/* Statistics display */}
+      {finalModel && (
+        <div
+          style={{
+            display: "flex",
+            gap: "12px",
+            marginBottom: "12px",
+            padding: "8px 12px",
+            backgroundColor: "#f8f9fa",
+            borderRadius: "6px",
+            fontSize: "14px",
+            fontWeight: "500",
+          }}
+        >
+          <span
+            style={{
+              backgroundColor: "#d4edda",
+              color: "#155724",
+              padding: "4px 8px",
+              borderRadius: "4px",
+            }}
+          >
+            {finalModel.stats.added} Added
+          </span>
+          <span
+            style={{
+              backgroundColor: "#f8d7da",
+              color: "#721c24",
+              padding: "4px 8px",
+              borderRadius: "4px",
+            }}
+          >
+            {finalModel.stats.removed} Removed
+          </span>
+          <span
+            style={{
+              backgroundColor: "#fff3cd",
+              color: "#856404",
+              padding: "4px 8px",
+              borderRadius: "4px",
+            }}
+          >
+            {finalModel.stats.modified} Modified
+          </span>
+          <span
+            style={{
+              backgroundColor: "#e2e3e5",
+              color: "#495057",
+              padding: "4px 8px",
+              borderRadius: "4px",
+            }}
+          >
+            {rows.filter((r) => r.kind === "context").length} Unchanged
+          </span>
+        </div>
+      )}
 
       {/* View mode header */}
       <div
